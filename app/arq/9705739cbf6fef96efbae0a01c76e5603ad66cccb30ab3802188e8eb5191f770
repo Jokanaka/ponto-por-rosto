@@ -1,0 +1,105 @@
+// Camera e leitura do rosto: usado pela janelinha (vigia.js) e pela tela de pessoas (pessoas.js).
+import { FaceLandmarker, FilesetResolver } from '/vendor/mp/vision_bundle.mjs';
+import { distancia, alinhar, clarear } from '/nucleo.js';
+import { GABARITO } from '/gabarito.js';
+import { telaSemPlaca } from '/semplaca.js';
+
+export const video = document.getElementById('video');
+let modelos = null, marcador = null, ultimoT = 0;
+
+export class Aviso extends Error { constructor(titulo, texto) { super(texto); this.titulo = titulo; } }
+export async function abrirCamera() {
+  const id = ponto.config().camera;
+  if (!navigator.mediaDevices?.getUserMedia) throw new Aviso('Câmera indisponível', 'O programa não conseguiu abrir a câmera.');
+  try {
+    return await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...(id && { deviceId: { ideal: id } }), width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } } });
+  } catch (e) {
+    if (e.name === 'NotAllowedError' || e.name === 'SecurityError') throw new Aviso('Câmera bloqueada', ponto.sistema === 'Mac' ? 'No Mac: Ajustes do Sistema, Privacidade e Segurança, Câmera. Ligue o Ponto por Rosto e abra de novo.' : 'No Windows: Configurações, Privacidade, Câmera. Ligue o acesso para aplicativos da área de trabalho.');
+    if (e.name === 'NotFoundError' || e.name === 'OverconstrainedError') throw new Aviso('Sem câmera', 'Não achei nenhuma câmera. Confira se a webcam está ligada no computador.');
+    throw new Aviso('Câmera ocupada', 'Outro programa está usando a câmera. Feche-o e tente de novo.');
+  }
+}
+const BASE = '/vendor/face/modelos';
+async function usarCpu() {
+  const f = window.faceapi;
+  await f.tf.setBackend('cpu'); await f.nets.faceRecognitionNet.loadFromUri(BASE); diag.motor = 'cpu';
+}
+// A placa de video de alguns celulares devolve conta errada ou trava. Confere com uma imagem de resposta conhecida.
+async function conferirMotor() {
+  const f = window.faceapi, c = document.createElement('canvas'); c.width = c.height = 150;
+  const g = c.getContext('2d'), img = g.createImageData(150, 150);
+  for (let y = 0, i = 0; y < 150; y++) for (let x = 0; x < 150; x++, i += 4) { img.data[i] = (x * 3 + y) % 256; img.data[i + 1] = (x * y >> 4) % 256; img.data[i + 2] = (y * 5) % 256; img.data[i + 3] = 255; }
+  g.putImageData(img, 0, 0);
+  try {
+    diag.motor = f.tf.getBackend();
+    await prazo(f.computeFaceDescriptor(c), 20000, 'preparo'); // a primeira conta so aquece (no Safari pode sair errada)
+    const d = await prazo(f.computeFaceDescriptor(c), 10000, 'preparo');
+    if (!valido(d) || distancia(d, GABARITO) > 0.1) throw new Error('conta errada');
+  } catch (e) { console.warn('sem placa de video:', e.message); diag.erro = e.message; await usarCpu(); }
+}
+export function carregar() {
+  return modelos ??= prazo((async () => {
+    const [arquivos] = await Promise.all([FilesetResolver.forVisionTasks('/vendor/mp/wasm'), window.faceapi.nets.faceRecognitionNet.loadFromUri(BASE)]);
+    marcador = await FaceLandmarker.createFromOptions(arquivos, {
+      baseOptions: { modelAssetPath: '/vendor/mp/face_landmarker.task', delegate: 'CPU' }, canvas: telaSemPlaca(),
+      runningMode: 'VIDEO', numFaces: 2, outputFaceBlendshapes: true, outputFacialTransformationMatrixes: true,
+    });
+    await conferirMotor();
+  })(), 90000, 'download').catch(e => { modelos = null; diag.erro = e.message; throw e; });
+}
+
+// Le um quadro: rosto, olhos e posicao da cabeca.
+export function olhar() {
+  const t = Math.max(performance.now(), ultimoT + 1); ultimoT = t;
+  const r = marcador.detectForVideo(video, t), n = r.faceLandmarks.length;
+  if (n !== 1) return { n };
+  const W = video.videoWidth, H = video.videoHeight, xs = r.faceLandmarks[0].map(p => p.x * W), ys = r.faceLandmarks[0].map(p => p.y * H);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const nota = nome => r.faceBlendshapes[0].categories.find(c => c.categoryName === nome).score;
+  const olho = diag.olho = Math.min(nota('eyeBlinkLeft'), nota('eyeBlinkRight'));
+  const m = r.facialTransformationMatrixes[0].data, g = 180 / Math.PI; // matriz por colunas
+  return {
+    n, t, olho,
+    giro: [Math.atan2(m[6], m[10]) * g, Math.asin(Math.max(-1, Math.min(1, -m[2]))) * g, Math.atan2(m[1], m[0]) * g],
+    x: (x0 + x1) / 2, y: (y0 + y1) / 2, pontos: xs.map((x, i) => [x, ys[i]]), largura: x1 - x0, altura: y1 - y0, W, H,
+  };
+}
+export function problema(q) {
+  if (q.n === 0) return 'Mostre o rosto';
+  if (q.n > 1) return 'Só uma pessoa por vez';
+  if (q.largura < 0.17 * Math.min(q.W, q.H)) return 'Chegue mais perto';
+  if (q.x - q.largura / 2 < 0 || q.x + q.largura / 2 > q.W || q.y - q.altura / 2 < 0 || q.y + q.altura / 2 > q.H) return 'Centralize o rosto';
+  return '';
+}
+const recorte = document.createElement('canvas'); recorte.width = recorte.height = 150;
+const tinta = recorte.getContext('2d', { willReadFrequently: true });
+export const prazo = (p, ms, nome) => { let t; return Promise.race([p, new Promise((_, r) => { t = setTimeout(() => r(new Error('demorou: ' + nome)), ms); })]).finally(() => clearTimeout(t)); };
+const valido = d => d && d.length === 128 && d.every(Number.isFinite);
+export const diag = { motor: '', olho: 0, luz: 0, erro: '' }; // aparece em letra pequena quando algo falha
+// Diz se a camera mandou imagem (0 = preta) e se ha placa de video: e o que falta saber quando o problema e no computador de outra pessoa.
+function maquina() {
+  let img = 'sem imagem', placa = 'não';
+  try { if (video.videoWidth) { const c = document.createElement('canvas'); c.width = c.height = 16; const g = c.getContext('2d'); g.drawImage(video, 0, 0, 16, 16); const d = g.getImageData(0, 0, 16, 16).data; let s = 0; for (let i = 0; i < d.length; i += 4) s += d[i] + d[i + 1] + d[i + 2]; img = 'imagem ' + Math.round(s / 768); } } catch {}
+  try { const g = document.createElement('canvas').getContext('webgl2'); if (g) { placa = 'sim'; g.getExtension('WEBGL_lose_context')?.loseContext(); } } catch {}
+  return ` · ${img} · placa ${placa}`;
+}
+export const codigo = () => `código: ${diag.motor || 'sem motor'} · olho ${diag.olho.toFixed(2)} · luz ${Math.round(diag.luz)}${maquina()}${diag.erro ? ' · ' + diag.erro : ''}`;
+
+// Le o rosto direto dos pontos ja achados: nao depende de um segundo detector, que falhava com contraluz e oculos.
+export async function assinatura(q) {
+  const r = alinhar(q.pontos), e = 150 / r.lado;
+  tinta.setTransform(1, 0, 0, 1, 0, 0); tinta.fillStyle = '#000'; tinta.fillRect(0, 0, 150, 150);
+  tinta.translate(75, 75); tinta.rotate(-r.rolo); tinta.scale(e, e); tinta.drawImage(video, -r.x, -r.y);
+  const img = tinta.getImageData(0, 0, 150, 150); diag.luz = clarear(img.data); tinta.putImageData(img, 0, 0);
+  try {
+    const d = Array.from(await prazo(window.faceapi.computeFaceDescriptor(recorte), 10000, 'leitura'));
+    if (valido(d)) return d;
+    throw new Error('leitura vazia');
+  } catch (e) {
+    diag.erro = e.message;
+    if (diag.motor === 'cpu') throw e;
+    await usarCpu(); return null; // a placa de video falhou: tenta sem ela
+  }
+}
+export const espera = ms => new Promise(r => setTimeout(r, ms));
+export const quadro = () => new Promise(r => { let ok = false; const f = () => { if (!ok) { ok = true; r(); } }; if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(f); else requestAnimationFrame(f); setTimeout(f, 250); });

@@ -1,0 +1,85 @@
+// Regras puras (sem tela nem camera), para poder testar.
+export const LIMITE = 0.5;      // distancia maxima entre rostos para ser a mesma pessoa
+export const MARGEM = 0.04;     // diferenca minima para o segundo colocado
+
+export const distancia = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += (a[i] - b[i]) ** 2; return Math.sqrt(s); };
+const media = v => v.reduce((a, b) => a + b, 0) / v.length;
+const mediana = v => [...v].sort((a, b) => a - b)[v.length >> 1];
+export const confianca = d => Math.round(100 / (1 + Math.exp((d - LIMITE) * 12)));
+
+// Compara os rostos ao vivo com os cadastrados.
+export function reconhecer(vivos, pessoas) {
+  const perto = am => media(vivos.map(v => media(am.map(a => distancia(v, a)).sort((x, y) => x - y).slice(0, 3))));
+  // Vale o rosto mais parecido de cada pessoa; a duvida e so entre pessoas diferentes.
+  const ordem = pessoas.filter(p => p.rostos.length).map(p => ({ nome: p.nome, ...p.rostos.map(r => ({ rotulo: r.rotulo, d: perto(r.amostras) })).sort((a, b) => a.d - b.d)[0] })).sort((a, b) => a.d - b.d);
+  const [um, dois] = ordem;
+  if (!um || um.d > LIMITE) return { ok: false, motivo: 'desconhecido', perto: um };
+  if (dois && dois.d - um.d < MARGEM) return { ok: false, motivo: 'duvida', perto: um, outro: dois };
+  return { ok: true, nome: um.nome, rotulo: um.rotulo, d: um.d, confianca: confianca(um.d) };
+}
+
+// Cadastro antigo (um rosto so) vira o primeiro rosto da pessoa.
+export const atualizar = pessoas => pessoas.map(p => p.rostos ? p : { id: p.id, nome: p.nome, rostos: [{ id: p.id, rotulo: 'rosto 1', amostras: p.amostras }] });
+export const normal = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+// Todas as amostras sao do mesmo rosto?
+export const mesmoRosto = (a, b) => media(a.flatMap(x => b.map(y => distancia(x, y)))) <= LIMITE;
+
+// Piscada = olhos abertos -> os dois fechados -> abertos, com a cabeca parada.
+// quadro: { t (ms), olho (0 aberto..1 fechado, o MENOR dos dois), giro [x,y,z] em graus, x, y, largura }
+export class Piscada {
+  constructor() { this.zerar(); }
+  zerar() { this.abertos = []; this.fechou = null; this.ultimo = null; }
+  ver(q) {
+    const u = this.ultimo; this.ultimo = q;
+    if (u && (q.t - u.t > 500 || Math.hypot(q.x - u.x, q.y - u.y) > 0.25 * q.largura)) { this.zerar(); this.ultimo = q; return false; } // sumiu ou trocou
+    if (this.abertos.length < 6) { this.abertos.push(q); return false; }
+    const base = mediana(this.abertos.map(a => a.olho));
+    if (!this.fechou) {
+      // Limite medido: com oculos ou contraluz uma piscada real marca so 0,3.
+      if (q.olho >= Math.max(0.25, base + 0.15)) this.fechou = { t: q.t, de: this.abertos.at(-1), parado: true };
+      else { this.abertos.push(q); if (this.abertos.length > 24) this.abertos.shift(); return false; }
+    }
+    // Foto inclinada ou balancada tambem "fecha o olho": exige cabeca parada do comeco ao fim.
+    const de = this.fechou.de;
+    if (q.giro.some((g, i) => Math.abs(g - de.giro[i]) > 9) || Math.hypot(q.x - de.x, q.y - de.y) > 0.12 * de.largura || Math.abs(q.largura / de.largura - 1) > 0.12) this.fechou.parado = false;
+    if (q.t - this.fechou.t > 1500) { this.zerar(); return false; }
+    if (q.olho > base + 0.08) return false;
+    const { t, parado } = this.fechou, durou = q.t - t;
+    this.fechou = null;
+    if (parado && durou >= 30) return true;
+    this.zerar(); return false;
+  }
+}
+
+// Quadrado do rosto ja endireitado, a partir dos pontos do MediaPipe (em pixels). Mesmo enquadramento do treino da rede (dlib).
+const OLHO_D = [33, 160, 158, 133, 153, 144], OLHO_E = [362, 385, 387, 263, 373, 380];
+const BOCA = [61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291, 375, 321, 405, 314, 17, 84, 181, 91, 146];
+export function alinhar(p) {
+  const c = ids => [media(ids.map(i => p[i][0])), media(ids.map(i => p[i][1]))];
+  const d = c(OLHO_D), e = c(OLHO_E), b = c(BOCA), rolo = Math.atan2(e[1] - d[1], e[0] - d[0]);
+  const lado = (Math.hypot(b[0] - d[0], b[1] - d[1]) + Math.hypot(b[0] - e[0], b[1] - e[1])) / 2 / 0.45;
+  const x = (d[0] + e[0] + b[0]) / 3, y = (d[1] + e[1] + b[1]) / 3, desce = 0.07 * lado; // o centro do quadro fica um pouco abaixo
+  return { x: x - Math.sin(rolo) * desce, y: y + Math.cos(rolo) * desce, lado, rolo };
+}
+
+// Rosto escuro (luz atras da pessoa): clareia. Devolve o brilho medio de antes, de 0 a 255.
+export function clarear(px) {
+  let s = 0; const n = px.length / 4;
+  for (let i = 0; i < px.length; i += 4) s += 0.3 * px[i] + 0.59 * px[i + 1] + 0.11 * px[i + 2];
+  const brilho = s / n;
+  if (brilho < 90 && brilho > 3) {
+    const g = Math.log(110 / 255) / Math.log(brilho / 255), t = Uint8Array.from({ length: 256 }, (_, v) => Math.round(255 * (v / 255) ** g));
+    for (let i = 0; i < px.length; i += 4) { px[i] = t[px[i]]; px[i + 1] = t[px[i + 1]]; px[i + 2] = t[px[i + 2]]; }
+  }
+  return brilho;
+}
+
+// "Olho aberto" e relativo a pessoa: oculos, olho puxado ou olhar para baixo dao nota alta mesmo com o olho aberto.
+export class OlhoAberto {
+  constructor() { this.v = []; }
+  ver(olho) {
+    this.v.push(olho); if (this.v.length > 20) this.v.shift();
+    return olho <= 0.45 || (this.v.length >= 8 && olho <= mediana(this.v) + 0.12);
+  }
+}

@@ -1,0 +1,55 @@
+:root{--fundo:#0a0a0a;--sup:#161616;--texto:#f4f4f2;--fraco:#a3a3a0;--linha:#2c2c2c;--acento:#ff6a13;color-scheme:dark}
+*{box-sizing:border-box;margin:0}
+[hidden]{display:none!important}
+html{background:var(--fundo);color:var(--texto);font:400 1.0625rem/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-text-size-adjust:100%}
+main{max-width:560px;margin:0 auto;padding:max(28px,env(safe-area-inset-top)) max(20px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left))}
+.tela{display:flex;flex-direction:column;gap:20px;min-height:calc(100dvh - 56px)}
+h1{font-size:clamp(2.75rem,13vw,5.5rem);line-height:.98;letter-spacing:-.04em;font-weight:700;overflow-wrap:anywhere}
+h1:focus{outline:none}
+h2{font-size:1.0625rem;font-weight:600;margin-top:12px}
+.acoes{display:grid;gap:12px;margin-top:12px}
+.fim{margin-top:auto}
+.botao{min-height:64px;width:100%;padding:12px 20px;border:1px solid var(--linha);border-radius:10px;background:var(--sup);color:var(--texto);font-family:inherit;font-size:1.1875rem;font-weight:600;line-height:1.2;cursor:pointer;touch-action:manipulation}
+.cheio{background:var(--acento);border-color:var(--acento);color:#0a0a0a}
+.botao:active{opacity:.8}
+:focus-visible{outline:3px solid var(--texto);outline-offset:3px}
+ul{list-style:none;padding:0;border-top:1px solid var(--linha)}
+.pessoa{padding:8px 0;border-bottom:1px solid var(--linha)}
+.linha{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px}
+.linha strong{font-size:1.25rem}
+.linha strong,.linha span{overflow-wrap:anywhere;min-width:0}
+.rostos{border:0;color:var(--fraco)}
+.mais{align-self:flex-start;min-height:48px;padding:0;border:0;background:none;color:var(--texto);font-family:inherit;font-size:1rem;font-weight:600;text-decoration:underline;text-underline-offset:4px;cursor:pointer}
+.campo{display:grid;gap:10px}
+.pergunta{display:grid;gap:12px;padding:16px;border:1px solid var(--acento);border-radius:10px;font-size:1.1875rem;font-weight:600}
+.pergunta .fraco{font-weight:400}
+label .fraco{font-weight:400}
+input::placeholder{color:#8a8a87}
+.botao:disabled{opacity:.45;cursor:default}
+.ponto{display:grid;gap:10px;padding-top:20px;border-top:1px solid var(--linha)}
+.p-titulo{font-size:clamp(1.75rem,8vw,2.5rem);line-height:1.1;letter-spacing:-.025em;font-weight:700}
+.entrou .p-titulo{color:var(--acento)}
+.apagar{flex:none;min-height:48px;padding:0 4px 0 16px;border:0;background:none;color:var(--fraco);font-family:inherit;font-size:1rem;font-weight:500;cursor:pointer}
+.apagar.certeza{color:var(--acento);font-weight:700}
+.fraco{color:var(--fraco);font-size:1rem}
+#tela-inicio>.fraco{margin-top:auto;padding-top:16px}
+label{font-weight:600}
+input{width:100%;min-height:64px;padding:0 18px;border:1px solid var(--linha);border-radius:10px;background:var(--sup);color:var(--texto);font-family:inherit;font-size:1.375rem;font-weight:500}
+.erro{color:var(--acento);min-height:1.5em}
+.moldura{position:relative;width:min(100%,max(225px,43dvh));aspect-ratio:3/4;margin:0 auto;border-radius:14px;overflow:hidden;background:#000}
+.moldura video,.moldura svg{position:absolute;inset:0;width:100%;height:100%}
+.moldura video{object-fit:cover;transform:scaleX(-1)}
+.escuro{fill:rgba(10,10,10,.6)}
+.trilho,.progresso{fill:none;stroke-width:6}
+.trilho{stroke:rgba(244,244,242,.35)}
+.progresso{stroke:var(--acento);stroke-dasharray:100;stroke-dashoffset:100;transition:stroke-dashoffset .3s ease-out}
+.pisque .trilho{stroke:var(--acento);animation:pulsa 1.1s ease-in-out infinite}
+@keyframes pulsa{50%{stroke-opacity:.25}}
+.instrucao{font-size:clamp(1.75rem,8vw,2.5rem);line-height:1.1;letter-spacing:-.025em;font-weight:700}
+#detalhe{min-height:1.5em}
+#tela-camera .botao{margin-top:auto}
+.rotulo{color:var(--acento);font-weight:600;font-size:1.1875rem}
+.texto{font-size:1.25rem;max-width:32ch}
+@media (min-width:700px){main{padding-top:56px}.tela{min-height:min(calc(100dvh - 112px),820px)}h1{font-size:5rem}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+select{width:100%;min-height:52px;padding:0 14px;border:1px solid var(--linha);border-radius:10px;background:var(--sup);color:var(--texto);font:500 1rem inherit;font-family:inherit}
