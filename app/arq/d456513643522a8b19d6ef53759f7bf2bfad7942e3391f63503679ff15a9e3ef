@@ -1,0 +1,173 @@
+// Ponto por Rosto (Windows e Mac): fica ao lado do relogio, com a camera ligada, e so mostra a janelinha quando ve um rosto.
+const { app, BrowserWindow, Tray, Menu, ipcMain, protocol, session, safeStorage, screen, nativeImage, powerSaveBlocker, systemPreferences, dialog } = require('electron');
+const fs = require('fs'), path = require('path'), crypto = require('crypto'), { maior } = require('./verificar.js');
+const { criarServidor } = require('./servidor.js'), { buscarVersao, limpar } = require('./atualizar.js');
+const partida = process.partida; // quem abriu esta versao (main.js)
+const ID = 'br.com.nakabox.pontoporrosto', TELA = path.join(__dirname, 'tela'), CASA = 'app://ponto';
+const MAC = process.platform === 'darwin', SISTEMA = MAC ? 'Mac' : 'Windows';
+const arg = n => (process.argv.find(a => a.startsWith(`--${n}=`)) || '').slice(n.length + 3);
+
+if (!MAC) app.setAppUserModelId(ID);
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required'); // a voz fala sem ninguem clicar
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion'); // janela escondida continua olhando a camera
+if (MAC) app.commandLine.appendSwitch('disable-video-capture-use-gpu-memory-buffer'); // sem isto, Mac sem placa de video recebe a camera sem imagem
+if (MAC) try { systemPreferences.setUserDefault('NSAppSleepDisabled', 'boolean', true); } catch {} // o Mac nao adormece o app
+const TESTE = !!arg('dados');
+protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
+
+// ---------- cofre: rostos e codigo, cifrados ----------
+// Windows: cifra da conta do Windows. Mac: chave propria num arquivo que so este usuario le. As Chaves do Mac pediam a senha a cada
+// instalador novo (o app nao tem assinatura paga da Apple): travava sem resposta e, com "Negar", perdia o cadastro (visto em 24/12/2026).
+const noApp = f => path.join(app.getPath('userData'), f), antigo = () => noApp('cofre.bin'), arquivo = () => MAC ? noApp('cofre-mac.bin') : antigo();
+function chaveMac() {
+  try { const c = fs.readFileSync(noApp('chave.bin')); if (c.length === 32) return c; } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  const c = crypto.randomBytes(32); fs.writeFileSync(noApp('chave.bin'), c, { mode: 0o600 }); return c;
+}
+function cifrar(t) {
+  if (!MAC) return safeStorage.encryptString(t);
+  const iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', chaveMac(), iv), b = Buffer.concat([c.update(t, 'utf8'), c.final()]);
+  return Buffer.concat([iv, c.getAuthTag(), b]);
+}
+function decifrar(b) {
+  if (!MAC) return safeStorage.decryptString(b);
+  const d = crypto.createDecipheriv('aes-256-gcm', chaveMac(), b.subarray(0, 12)); d.setAuthTag(b.subarray(12, 28));
+  return Buffer.concat([d.update(b.subarray(28)), d.final()]).toString('utf8');
+}
+function trazerAntigo() { // Mac, uma vez so: passa o cadastro do cofre velho para o novo. O velho fica onde esta.
+  if (!MAC || fs.existsSync(arquivo()) || !fs.existsSync(antigo())) return;
+  let trazer = maior('1.1.7', app.getVersion()); // mesmo programa que gravou: o Mac nao pergunta nada
+  if (!trazer) trazer = TESTE ? arg('resposta') === 'trazer' : dialog.showMessageBoxSync({ message: 'Trazer os rostos já cadastrados?', detail: 'O Mac vai pedir a senha dele uma última vez. Digite e clique em Permitir.\n\nSe preferir não usar a senha, cadastre os rostos de novo. Leva menos de um minuto.', buttons: ['Cadastrar de novo', 'Trazer os rostos'], defaultId: 0, cancelId: 0 }) === 1;
+  if (trazer) try { cofre = { ...cofre, ...JSON.parse(safeStorage.decryptString(fs.readFileSync(antigo()))) }; return gravar({}); } catch {}
+  historia.push(new Date().toTimeString().slice(0, 5) + ' Comecei sem o cadastro antigo: cadastre de novo'); if (TESTE) cofre.teste = true; gravar({});
+}
+let cofre = { pessoas: [], codigo: '', camera: '', endereco: '', ultimas: {} };
+function abrirCofre() {
+  if (!fs.existsSync(arquivo())) return;
+  try { cofre = { ...cofre, ...JSON.parse(decifrar(fs.readFileSync(arquivo()))) }; }
+  catch { historia.push(new Date().toTimeString().slice(0, 5) + ' Não consegui ler o cadastro guardado: cadastre de novo'); try { fs.renameSync(arquivo(), arquivo() + '.ilegivel-' + Date.now()); } catch {} } // guarda, nao apaga
+}
+function gravar(muda) {
+  const novo = { ...cofre, ...muda };
+  try { fs.writeFileSync(arquivo() + '.novo', cifrar(JSON.stringify(novo)), { mode: 0o600 }); fs.renameSync(arquivo() + '.novo', arquivo()); cofre = novo; return true; }
+  catch { return false; }
+}
+
+// ---------- janelas ----------
+let vigia, pessoas, bandeja, servidor, estado = 'Abrindo…', saindo = false;
+const seguro = { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false };
+function criarVigia() {
+  vigia = new BrowserWindow({ width: 440, height: 536, show: false, hiddenInMissionControl: true, frame: false, resizable: false, focusable: false, skipTaskbar: true, alwaysOnTop: true, backgroundColor: '#0a0a0a', title: 'Ponto por Rosto', webPreferences: seguro });
+  vigia.setAlwaysOnTop(true, 'screen-saver');
+  if (MAC) vigia.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+  vigia.on('close', e => { if (!saindo) { e.preventDefault(); esconder(); } });
+  if (MAC) { esconder(); vigia.showInactive(); }
+  vigia.webContents.on('render-process-gone', () => { if (!saindo) setTimeout(() => vigia.loadURL(CASA + '/vigia.html'), 3000); });
+  vigia.loadURL(CASA + '/vigia.html');
+}
+// No Mac a janela nunca sai da tela, so fica transparente: escondida de verdade, o sistema pode adormecer o app e a camera fica ligada sem ninguem olhar.
+let telaAberta = false;
+function esconder() { telaAberta = false; escondidaDesde = Date.now(); if (MAC) { vigia.setOpacity(0); vigia.setIgnoreMouseEvents(true); } else vigia.hide(); }
+function abrirPessoas() {
+  if (MAC) app.focus({ steal: true });
+  if (pessoas) { pessoas.show(); pessoas.focus(); return; }
+  vigia.webContents.send('pausar', true); // cadastrando nao bate ponto
+  pessoas = new BrowserWindow({ width: 520, height: 820, autoHideMenuBar: true, backgroundColor: '#0a0a0a', title: 'Ponto por Rosto', icon: path.join(__dirname, 'build/icone.png'), webPreferences: seguro });
+  if (!MAC) pessoas.removeMenu(); pessoas.loadURL(CASA + '/pessoas.html');
+  pessoas.on('closed', () => { pessoas = null; if (!saindo) vigia.webContents.send('pausar', false); });
+}
+function menu() {
+  bandeja.setToolTip('Ponto por Rosto · ' + estado);
+  bandeja.setContextMenu(Menu.buildFromTemplate([
+    { label: estado, enabled: false }, { type: 'separator' },
+    { label: 'Pessoas e código', click: abrirPessoas },
+    { label: `Abrir junto com o ${SISTEMA}`, type: 'checkbox', visible: app.isPackaged, checked: app.isPackaged && app.getLoginItemSettings().openAtLogin, click: i => app.setLoginItemSettings({ openAtLogin: i.checked }) },
+    { label: `Versão ${partida.versao}${aviso && ' · ' + aviso}`, click: () => atualizar(true) },
+    { type: 'separator' }, { label: 'Fechar o programa', click: () => { saindo = true; app.quit(); } },
+  ]));
+}
+
+// ---------- atualizacao: procura ao abrir e a cada hora; troca sozinha quando ninguem esta usando ----------
+let aviso = '', procurando = false, trocar = false, batendo = 0, escondidaDesde = Date.now();
+async function atualizar(pediu) {
+  if (procurando || trocar || arg('sem-atualizar')) return;
+  procurando = true; if (pediu) { aviso = 'procurando…'; menu(); }
+  try {
+    const v = await buscarVersao({ casa: partida.casa, pastas: [partida.pasta, partida.original], versao: partida.versao, motor: partida.MOTOR, ruins: partida.estado.ruins, anotar: partida.anotar });
+    aviso = v === 'instalador' ? 'baixe a nova no site' : v ? `trocando para ${v}` : pediu ? 'é a mais nova' : ''; trocar = !!v && v !== 'instalador';
+  } catch (e) { partida.anotar({ erro: `${new Date().toISOString()} ${e.code || ''} ${e.message}`.slice(0, 300) }); setTimeout(atualizar, 300000); aviso = pediu ? 'sem internet, tento depois' : ''; }
+  procurando = false; menu();
+}
+function trocarSePuder() { // nunca no meio de um rosto, de uma batida ou de um cadastro
+  if (!trocar || pessoas || batendo || telaAberta || Date.now() - escondidaDesde < 5000) return;
+  trocar = false; saindo = true; app.relaunch(); app.exit(0);
+}
+
+// ---------- pedidos das telas ----------
+const daCasa = e => e.senderFrame?.url.startsWith(CASA + '/');
+const sinc = (nome, f) => ipcMain.on(nome, (e, x) => { e.returnValue = daCasa(e) ? f(x) : null; });
+sinc('pessoas', () => cofre.pessoas);
+sinc('gravar-pessoas', p => Array.isArray(p) && gravar({ pessoas: p }));
+sinc('config', () => ({ camera: cofre.camera, temCodigo: !!cofre.codigo, ultimas: cofre.ultimas }));
+sinc('camera', id => gravar({ camera: String(id || '') }));
+let deuCerto = false; // a tela da camera falou: 15 s depois esta versao vale como boa
+ipcMain.on('estado', (e, t) => { if (daCasa(e) && !deuCerto) { deuCerto = true; setTimeout(() => { partida.boa(); if (!procurando) limpar(partida.casa, [partida.versao, partida.estado.atual]); }, 15000); } if (daCasa(e) && t !== estado) { estado = String(t).slice(0, 80); if (!estado.startsWith('Pausado')) historia = [...historia, new Date().toTimeString().slice(0, 5) + ' ' + estado].slice(-6); menu(); } });
+let historia = []; // o que a camera fez, para mostrar na janela: no Mac o icone pode sumir atras do recorte da tela
+sinc('sobre', () => ({ versao: partida.versao, historia }));
+ipcMain.on('sair', e => { if (daCasa(e)) { saindo = true; app.quit(); } });
+ipcMain.handle('atualizar', async e => { if (!daCasa(e)) return ''; await atualizar(true); if (trocar) setTimeout(() => pessoas?.close(), 1500); return aviso; });
+ipcMain.on('janela', (e, aberta) => {
+  if (!daCasa(e)) return;
+  if (!aberta) return esconder();
+  if (pessoas || telaAberta) return;
+  const a = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea, [w, h] = vigia.getSize(); // no meio da tela em uso
+  telaAberta = true; vigia.setPosition(Math.round(a.x + (a.width - w) / 2), Math.round(a.y + (a.height - h) / 2));
+  if (MAC) { vigia.setIgnoreMouseEvents(false); vigia.setOpacity(1); }
+  vigia.showInactive(); vigia.moveTop(); // nao rouba o teclado
+});
+ipcMain.handle('salvar-codigo', async (e, c) => {
+  if (!daCasa(e)) return null;
+  const codigo = String(c || '').trim().slice(0, 40), r = await servidor.conferir(codigo);
+  return r.ok && !gravar({ codigo }) ? { ok: false, motivo: `O ${SISTEMA} não deixou guardar.` } : r;
+});
+ipcMain.handle('bater', async (e, nome) => {
+  if (!daCasa(e) || pessoas) return null;
+  if (!cofre.codigo) return { ok: false, tipo: 'codigo', motivo: 'Falta o código deste computador.' };
+  batendo++; const r = await servidor.bater(cofre.codigo).finally(() => batendo--);
+  if (r.ok) gravar({ ultimas: { ...cofre.ultimas, [nome]: { t: Date.now(), hora: r.hora } } });
+  return r;
+});
+
+// ---------- inicio ----------
+const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.wasm': 'application/wasm', '.json': 'application/json' };
+const REGRA = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'none'";
+app.on('second-instance', abrirPessoas);
+let pronto = 0; app.on('activate', () => { if (pronto && Date.now() - pronto > 5000) abrirPessoas(); }); // Mac: abrir de novo = segunda vez; o proprio inicio nao conta
+app.on('window-all-closed', () => {});
+app.on('before-quit', () => { saindo = true; });
+app.on('web-contents-created', (_, c) => { c.setWindowOpenHandler(() => ({ action: 'deny' })); c.on('will-navigate', e => e.preventDefault()); });
+app.whenReady().then(() => {
+  if (MAC && app.isPackaged && !app.isInApplicationsFolder()) { // aberto de dentro do instalador: nao iniciaria sozinho depois
+    dialog.showMessageBoxSync({ message: 'Falta um passo', detail: 'Arraste o Ponto por Rosto para a pasta Aplicativos e abra por lá.', buttons: ['Entendi'] });
+    saindo = true; return app.quit();
+  }
+  protocol.handle('app', async q => {
+    const f = path.join(TELA, decodeURIComponent(new URL(q.url).pathname));
+    if (!f.startsWith(TELA + path.sep)) return new Response('', { status: 404 });
+    try { return new Response(await fs.promises.readFile(f), { headers: { 'Content-Type': TIPOS[path.extname(f)] || 'application/octet-stream', 'Content-Security-Policy': REGRA } }); }
+    catch { return new Response('', { status: 404 }); }
+  });
+  const s = session.defaultSession, nosso = (c, p) => p === 'media' && !!c?.getURL().startsWith(CASA + '/');
+  const simulada = app.commandLine.hasSwitch('use-fake-device-for-media-stream');
+  s.setPermissionRequestHandler(async (c, p, ok) => ok(nosso(c, p) && (!MAC || simulada || await systemPreferences.askForMediaAccess('camera')))); s.setPermissionCheckHandler((c, p) => nosso(c, p));
+  trazerAntigo(); const primeira = !fs.existsSync(arquivo()); abrirCofre(); if (primeira && TESTE) cofre.teste = true;
+  const teste = cofre.teste === true ? arg('endereco') : ''; // so este proprio computador, e so com cofre nascido em teste: o de verdade (ou copia dele) nunca fala com outro endereco
+  servidor = criarServidor({ guardado: cofre.endereco, guardar: endereco => gravar({ endereco }), forcado: /^http:\/\/127\.0\.0\.1:\d+$/.test(teste) ? teste : '' });
+  if (primeira) { gravar({}); if (app.isPackaged) try { app.setLoginItemSettings({ openAtLogin: true }); } catch {} }
+  powerSaveBlocker.start('prevent-app-suspension'); // o computador nao dorme sozinho; a tela pode apagar
+  const icone = nativeImage.createFromPath(path.join(__dirname, 'build/icone.png'));
+  bandeja = new Tray(MAC ? nativeImage.createFromBuffer(icone.resize({ width: 36 }).toPNG(), { scaleFactor: 2 }) : icone.resize({ width: 32 }));
+  if (!MAC) bandeja.on('click', abrirPessoas); menu(); // no Mac o clique ja abre o menu
+  criarVigia(); pronto = Date.now();
+  setTimeout(atualizar, 10000); setInterval(atualizar, 3600000); setInterval(trocarSePuder, 2000);
+  if (!cofre.pessoas.length) vigia.webContents.once('did-finish-load', abrirPessoas);
+});
