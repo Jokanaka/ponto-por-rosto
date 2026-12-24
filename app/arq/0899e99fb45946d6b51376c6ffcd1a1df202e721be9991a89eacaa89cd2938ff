@@ -1,0 +1,20 @@
+// Confere uma versao baixada: so vale o que foi assinado com a chave de quem publica, e cada arquivo precisa ser exatamente o assinado.
+const crypto = require('crypto'), fs = require('fs'), path = require('path');
+const CHAVE = fs.readFileSync(path.join(__dirname, 'chave-publica.pem'), 'utf8');
+const sha = b => crypto.createHash('sha256').update(b).digest('hex');
+const maior = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
+function lerLista(texto, chave = CHAVE) { // devolve a lista assinada, ou da erro
+  const { dados, assinatura } = JSON.parse(texto);
+  if (typeof dados !== 'string' || !crypto.verify(null, Buffer.from(dados), chave, Buffer.from(String(assinatura), 'base64'))) throw new Error('assinatura nao confere');
+  const l = JSON.parse(dados);
+  if (l.app !== 'ponto-por-rosto' || !/^\d+\.\d+\.\d+$/.test(l.versao) || !Number.isInteger(l.motor)) throw new Error('lista estranha');
+  for (const [f, a] of Object.entries(l.arquivos)) if (!/^[\w-][\w.-]*(\/[\w-][\w.-]*)*$/.test(f) || !/^[0-9a-f]{64}$/.test(a.sha) || !(a.tam >= 0 && a.tam < 5e7)) throw new Error('arquivo estranho');
+  if (!l.arquivos['app.js']) throw new Error('falta app.js');
+  return l;
+}
+function conferirPasta(pasta, chave) {
+  const l = lerLista(fs.readFileSync(path.join(pasta, 'lista.json'), 'utf8'), chave);
+  for (const [f, a] of Object.entries(l.arquivos)) if (sha(fs.readFileSync(path.join(pasta, f))) !== a.sha) throw new Error('mudou: ' + f);
+  return l;
+}
+module.exports = { sha, maior, lerLista, conferirPasta };

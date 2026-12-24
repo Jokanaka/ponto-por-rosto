@@ -1,0 +1,35 @@
+// Fala com o site do ponto que roda no computador da nuvem. E ele quem fala com o Lark: aqui nao existe chave do Lark.
+// O endereco dele muda quando a maquina reinicia. O endereco atual fica num arquivo publico fixo (so o endereco, sem segredo).
+const FIXO = 'https://ponto-rosto-teste.vercel.app/endereco.json';
+const VALIDO = /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/; // nada fora disso recebe o codigo do aparelho
+
+function criarServidor({ guardado, guardar, fixo = FIXO, forcado = '', buscar = fetch }) {
+  let atual = forcado || (VALIDO.test(guardado || '') ? guardado : '');
+  async function pedir(corpo, ms) {
+    const r = await buscar(atual + '/api/batida', { method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json', Origin: atual }, body: JSON.stringify(corpo), signal: AbortSignal.timeout(ms) });
+    const j = await r.json(); if (typeof j?.ok !== 'boolean') throw new Error('resposta estranha'); return j;
+  }
+  async function procurar() { // le o endereco atual no lugar fixo; true se mudou
+    if (forcado) return false;
+    const r = await buscar(fixo, { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10000) });
+    const novo = String((await r.json()).endereco || '');
+    if (!VALIDO.test(novo) || novo === atual) return false;
+    atual = novo; guardar(novo); return true;
+  }
+  // Pergunta inofensiva (nao bate ponto). So ela pode ser repetida em outro endereco.
+  async function conferir(codigo) {
+    for (let i = 0; i < 2; i++) {
+      if (atual) try { return await pedir({ codigo, verificar: true }, 12000); } catch {}
+      if (i || !(await procurar().catch(() => false))) break;
+    }
+    return { ok: false, tipo: 'rede', motivo: 'O servidor do ponto não respondeu.' };
+  }
+  async function bater(codigo) {
+    const c = await conferir(codigo); if (!c.ok) return c;
+    // A batida sai UMA vez: se a resposta se perder, nao repete, para nao gravar duas.
+    try { return await pedir({ codigo, pessoa: 'joaquim' }, 45000); } // "joaquim" = ligacao do teste; o servidor so grava no Roberto
+    catch { return { ok: false, tipo: 'incerto', motivo: 'Confira no Lark antes de tentar de novo.' }; }
+  }
+  return { conferir, bater, endereco: () => atual };
+}
+module.exports = { criarServidor, FIXO };

@@ -1,0 +1,32 @@
+// Busca versao nova na internet, igual a tela da Central. Baixa so os arquivos que mudaram, confere a assinatura e deixa pronta para a proxima abertura.
+const fs = require('fs'), path = require('path');
+const { sha, maior, lerLista, conferirPasta } = require('./verificar.js');
+const LUGAR = 'https://jokanaka.github.io/ponto-por-rosto/app/';
+
+const APAGA = { recursive: true, force: true, maxRetries: 5, retryDelay: 200 };
+async function renomear(de, para) { // o antivirus do Windows segura por instantes o que acabou de chegar
+  for (let i = 0; ; i++) try { return fs.renameSync(de, para); } catch (e) { if (i >= 40 || !['EPERM', 'EACCES', 'EBUSY'].includes(e.code)) throw e; await new Promise(r => setTimeout(r, 500)); }
+}
+async function buscarVersao({ casa, pastas, versao, motor, ruins = [], anotar, lugar = LUGAR, buscar = fetch, chave }) {
+  const pegar = async (u, ms) => { const r = await buscar(lugar + u, { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(ms) }); if (!r.ok) throw new Error('resposta ' + r.status); return Buffer.from(await r.arrayBuffer()); };
+  const texto = (await pegar('atual.json?' + Date.now(), 20000)).toString(), l = lerLista(texto, chave);
+  if (!maior(l.versao, versao) || ruins.includes(l.versao)) return '';
+  if (l.motor > motor) return 'instalador'; // esta so com instalador novo
+  const pronta = path.join(casa, l.versao), meio = pronta + '.baixando';
+  fs.rmSync(meio, APAGA); fs.mkdirSync(meio, { recursive: true });
+  for (const [f, a] of Object.entries(l.arquivos)) {
+    let b = null;
+    for (const p of pastas) try { const x = fs.readFileSync(path.join(p, f)); if (sha(x) === a.sha) { b = x; break; } } catch {}
+    b ??= await pegar('arq/' + a.sha, 180000);
+    if (b.length !== a.tam || sha(b) !== a.sha) throw new Error('veio errado: ' + f);
+    fs.mkdirSync(path.dirname(path.join(meio, f)), { recursive: true }); fs.writeFileSync(path.join(meio, f), b);
+  }
+  fs.writeFileSync(path.join(meio, 'lista.json'), texto); conferirPasta(meio, chave);
+  fs.rmSync(pronta, APAGA); await renomear(meio, pronta);
+  if (!anotar({ atual: l.versao, tentativas: 0 })) throw new Error('nao deixou guardar');
+  return l.versao;
+}
+function limpar(casa, manter) { // apaga versoes baixadas que nao servem mais
+  try { for (const d of fs.readdirSync(casa)) if (/^\d+\.\d+\.\d+(\.baixando)?$/.test(d) && !manter.includes(d)) fs.rmSync(path.join(casa, d), APAGA); } catch {}
+}
+module.exports = { buscarVersao, limpar };

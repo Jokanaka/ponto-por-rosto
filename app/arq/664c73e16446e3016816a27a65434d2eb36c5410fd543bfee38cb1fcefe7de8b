@@ -1,0 +1,32 @@
+// O leitor de rosto (MediaPipe em CPU) so usa a placa de video para copiar a imagem: poe numa textura e le de volta.
+// Este "WebGL" faz essa copia num canvas comum. Assim o app funciona em computador sem placa de video (ou com ela falhando).
+export function telaSemPlaca() {
+  const tela = document.createElement('canvas'), copia = document.createElement('canvas'), tinta = copia.getContext('2d', { willReadFrequently: true });
+  let textura = null, quadro = null; const nada = () => {}, novo = () => ({});
+  const gl = {
+    canvas: tela, drawingBufferWidth: 1, drawingBufferHeight: 1,
+    getExtension: () => null, getSupportedExtensions: () => [], getContextAttributes: () => ({ alpha: true, antialias: false }), getError: () => 0, isContextLost: () => false,
+    getParameter: p => p === 7938 ? 'WebGL 2.0 (sem placa)' : p === 7937 || p === 7936 ? 'sem placa' : p === 35724 ? 'WebGL GLSL ES 3.00' : p === 34921 ? 16 : 0,
+    createTexture: novo, createFramebuffer: novo, fenceSync: novo, deleteSync: nada, deleteTexture: nada, deleteFramebuffer: nada, clientWaitSync: () => 37146, getSyncParameter: () => 37145, checkFramebufferStatus: () => 36053,
+    activeTexture: nada, texParameteri: nada, pixelStorei: nada, flush: nada, finish: nada, viewport: nada,
+    bindTexture: (_, t) => { textura = t; },
+    bindFramebuffer: (_, f) => { quadro = f; },
+    framebufferTexture2D: (_a, _b, _c, t) => { quadro.textura = t; },
+    texImage2D(...a) {
+      if (a.length !== 6) throw new Error('sem placa: imagem inesperada');
+      const f = a[5], w = f.videoWidth || f.width, h = f.videoHeight || f.height;
+      if (copia.width !== w || copia.height !== h) { copia.width = w; copia.height = h; }
+      tinta.drawImage(f, 0, 0, w, h); textura.img = tinta.getImageData(0, 0, w, h);
+    },
+    readPixels(x, y, w, h, formato, tipo, destino, inicio = 0) {
+      const i = quadro?.textura?.img;
+      if (!i || x || y || w !== i.width || h !== i.height || formato !== 6408 || tipo !== 5121) throw new Error('sem placa: leitura inesperada');
+      destino.set(i.data, inicio);
+    },
+  };
+  // So o que o leitor usa. Pedido desconhecido da erro na hora, em vez de conta errada calada.
+  const C = { TEXTURE_2D: 3553, TEXTURE0: 33984, TEXTURE1: 33985, TEXTURE_MIN_FILTER: 10241, TEXTURE_MAG_FILTER: 10240, TEXTURE_WRAP_S: 10242, TEXTURE_WRAP_T: 10243, LINEAR: 9729, NEAREST: 9728, CLAMP_TO_EDGE: 33071, RGBA: 6408, UNSIGNED_BYTE: 5121, FRAMEBUFFER: 36160, COLOR_ATTACHMENT0: 36064, UNPACK_FLIP_Y_WEBGL: 37440, UNPACK_PREMULTIPLY_ALPHA_WEBGL: 37441 };
+  const ctx = new Proxy(gl, { get: (o, k) => k in o ? o[k] : k in C ? C[k] : undefined });
+  tela.getContext = t => /^webgl2?$/.test(t) ? ctx : null;
+  return tela;
+}
