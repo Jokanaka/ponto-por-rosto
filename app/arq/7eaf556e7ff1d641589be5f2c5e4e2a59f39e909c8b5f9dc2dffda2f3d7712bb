@@ -1,0 +1,70 @@
+{
+  "name": "ponto-por-rosto",
+  "productName": "Ponto por Rosto",
+  "version": "1.1.11",
+  "description": "Reconhece o rosto na webcam e bate o ponto pelo servidor",
+  "author": "Nakabox",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "abrir": "electron .",
+    "teste": "node testes/servidor.test.js && node testes/atualizar.test.js",
+    "instalador": "electron-builder --win nsis --x64",
+    "mac": "electron-builder --mac dmg --universal --publish never"
+  },
+  "build": {
+    "appId": "br.com.nakabox.pontoporrosto",
+    "files": [
+      "main.js",
+      "app.js",
+      "verificar.js",
+      "atualizar.js",
+      "chave-publica.pem",
+      "preload.js",
+      "servidor.js",
+      "tela/**/*",
+      "build/icone.png"
+    ],
+    "electronLanguages": [
+      "pt-BR",
+      "en-US"
+    ],
+    "directories": {
+      "output": "saida"
+    },
+    "win": {
+      "target": "nsis",
+      "icon": "build/icone.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "runAfterFinish": true,
+      "createDesktopShortcut": "always",
+      "deleteAppDataOnUninstall": true,
+      "include": "build/instalador.nsh",
+      "artifactName": "Instalar-Ponto-por-Rosto.exe"
+    },
+    "mac": {
+      "target": "dmg",
+      "icon": "build/icone-mac.png",
+      "category": "public.app-category.business",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "notarize": false,
+      "extendInfo": {
+        "LSUIElement": true,
+        "NSCameraUsageDescription": "A câmera reconhece o rosto de quem vai bater o ponto. As imagens não são gravadas."
+      }
+    },
+    "dmg": {
+      "title": "Ponto por Rosto",
+      "artifactName": "Ponto-por-Rosto-Mac.dmg"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  }
+}
