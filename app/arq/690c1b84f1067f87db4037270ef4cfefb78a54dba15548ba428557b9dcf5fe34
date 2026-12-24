@@ -1,0 +1,122 @@
+// Janelinha: olha a camera escondida, aparece com um rosto, confere quem e, exige piscar, bate o ponto e fala.
+import { reconhecer, mesmoRosto, Piscada, OlhoAberto, atualizar } from '/nucleo.js';
+import { video, Aviso, abrirCamera, carregar, olhar, problema, assinatura, espera, quadro } from '/leitura.js';
+
+const $ = id => document.getElementById(id), tela = $('quadrado').getContext('2d');
+const DE_NOVO = 5 * 60e3;    // a mesma pessoa so bate de novo depois de 5 minutos: passar na frente nao conta
+const PISCAR = 15000, DESISTE = 20000;
+let pausado = false, fluxo = null;
+ponto.aoPausar(sim => { pausado = sim; if (sim) { fechar(); desligar(); } });
+
+function mostrar(fase, nome = '', texto = '') {
+  $('fase').textContent = fase; $('nome').textContent = nome; $('nome').className = nome.length > 17 ? 'longo' : ''; $('texto').textContent = texto;
+}
+const barra = p => { $('barra').style.transform = `scaleX(${p})`; };
+function desenhar(q) {
+  const c = $('quadrado');
+  if (q.W && (c.width !== q.W || c.height !== q.H)) { c.width = q.W; c.height = q.H; }
+  tela.clearRect(0, 0, c.width, c.height); if (q.n !== 1) return;
+  const l = Math.max(q.largura, q.altura) * 1.15; tela.strokeStyle = '#ff6a13'; tela.lineWidth = c.width / 110; tela.strokeRect(q.x - l / 2, q.y - l / 2, l, l);
+}
+function ver() { const q = olhar(); desenhar(q); return q; }
+function fechar() { ponto.janela(false); tela.clearRect(0, 0, 9999, 9999); barra(0); mostrar('Escaneando…'); }
+function desligar() { fluxo?.getTracks().forEach(t => t.stop()); fluxo = null; video.srcObject = null; }
+
+// Voz do proprio computador, em portugues quando existir. Luciana = a voz normal do Mac (as outras pt-BR de la sao de brincadeira).
+const voz = () => { const v = speechSynthesis.getVoices(); return v.find(x => x.lang === 'pt-BR' && x.name.includes('Luciana')) || v.find(x => x.lang === 'pt-BR') || v.find(x => x.lang.startsWith('pt')); };
+speechSynthesis.getVoices();
+function falar(texto) {
+  return new Promise(ok => {
+    const f = new SpeechSynthesisUtterance(texto), v = voz(); f.lang = 'pt-BR'; if (v) f.voice = v;
+    f.onend = () => ok('falou'); f.onerror = e => ok('erro ' + e.error); setTimeout(() => ok('demorou'), 12000);
+    speechSynthesis.cancel(); speechSynthesis.speak(f); window.ultimaFala = { texto, voz: v?.name || 'padrao' };
+  }).then(r => { window.ultimaFala.fim = r; });
+}
+
+// Junta n leituras boas do rosto. null = a pessoa saiu ou nao deu para ler.
+async function juntar(n, de, ate, quem = '') {
+  const v = [], olhos = new OlhoAberto(), comeco = performance.now(); let visto = comeco;
+  while (v.length < n) {
+    await quadro(); if (pausado) return null;
+    const q = ver(), p = problema(q), agora = performance.now();
+    if (q.n) visto = agora;
+    if (agora - visto > 2500 || agora - comeco > DESISTE) return null;
+    if (p) { v.length = 0; mostrar('Escaneando…', quem, p); continue; }
+    if (!olhos.ver(q.olho)) { mostrar('Escaneando…', quem, 'Olhe para a câmera'); continue; }
+    mostrar('Escaneando…', quem, quem ? 'Conferindo…' : 'Olhe para a câmera');
+    const a = await assinatura(q); if (a) { v.push(a); barra(de + (ate - de) * v.length / n); }
+  }
+  return v;
+}
+
+// Um atendimento. Devolve quando pode tentar de novo: 'saiu' (so depois que a pessoa sair) ou 'logo' (daqui a pouco).
+async function atender() {
+  const pessoas = atualizar(ponto.pessoas());
+  mostrar('Escaneando…', '', 'Olhe para a câmera'); barra(0); ponto.janela(true);
+  let antes = await juntar(3, 0, .4); if (!antes) return 'logo';
+  let r = reconhecer(antes, pessoas);
+  if (!r.ok) { antes = await juntar(4, .2, .4); if (!antes) return 'logo'; r = reconhecer(antes, pessoas); } // segunda chance
+  if (!r.ok) {
+    if (r.motivo === 'duvida') mostrar('Não bateu o ponto', 'Fiquei em dúvida', `Pode ser ${r.perto.nome} ou ${r.outro.nome}.`);
+    else mostrar('Não bateu o ponto', 'Não sei quem é', 'Este rosto não está cadastrado.');
+    await espera(4000); return 'saiu';
+  }
+  const antiga = ponto.config().ultimas[r.nome];
+  if (antiga && Date.now() - antiga.t >= 0 && Date.now() - antiga.t < DE_NOVO) { barra(1); mostrar(`${r.confianca}% de certeza`, r.nome, `Já bateu o ponto às ${antiga.hora}.`); await espera(3500); return 'saiu'; }
+
+  const piscada = new Piscada(), fim = performance.now() + PISCAR; let piscou = false, visto = performance.now();
+  while (!piscou) {
+    await quadro(); if (pausado) return 'logo';
+    const q = ver(), p = problema(q), agora = performance.now(); if (q.n) visto = agora;
+    if (agora - visto > 2500) return 'logo';
+    if (agora > fim) { mostrar('Não bateu o ponto', 'Não vi piscar', 'Sem piscar não vale.'); await espera(3500); return 'logo'; }
+    if (p) { piscada.zerar(); mostrar(`Escaneando… ${r.confianca}%`, r.nome, p); continue; }
+    mostrar(`Escaneando… ${r.confianca}%`, r.nome, 'Pisque os olhos'); piscou = piscada.ver(q);
+  }
+  barra(.7);
+  const depois = await juntar(2, .7, .9, r.nome); if (!depois) return 'logo';
+  const f = mesmoRosto(antes, depois) ? reconhecer([...antes, ...depois], pessoas) : { ok: false };
+  if (!f.ok || f.nome !== r.nome) { mostrar('Não bateu o ponto', 'O rosto mudou', 'Tente de novo.'); await espera(3500); return 'logo'; }
+
+  mostrar(`${f.confianca}% de certeza`, f.nome, 'Batendo o ponto…');
+  const b = await ponto.bater(f.nome); if (!b) return 'logo'; barra(1);
+  if (b.ok) {
+    const qual = b.contou === 'entrada' ? 'de chegada' : b.contou === 'saida' ? 'de saída' : '';
+    mostrar(`${f.confianca}% de certeza`, f.nome, `Ponto ${qual ? qual + ' ' : ''}às ${b.hora}. No Lark: ${b.nome}.`);
+    await falar(qual ? `${f.nome} bateu o ponto ${qual}` : `${f.nome} bateu o ponto às ${b.hora}`);
+  } else {
+    const incerto = b.tipo === 'incerto';
+    mostrar(incerto ? 'Não sei se bateu' : 'Não bateu o ponto', f.nome, b.motivo);
+    await falar(incerto ? `${f.nome}, não sei se o ponto entrou. Confira no Lark.` : `${f.nome}, o ponto não foi batido.`);
+  }
+  await espera(3000); return 'saiu';
+}
+
+async function vigiar() {
+  let bloqueio = null, vazio = 0, seguidos = 0, liberaEm = 0;
+  while (!pausado) {
+    if (!fluxo || fluxo.getVideoTracks()[0]?.readyState !== 'live') throw new Aviso('Câmera desligada', 'A webcam foi desconectada.');
+    await espera(300); if (pausado) return;
+    const q = olhar(), perto = q.n === 1 ? q.largura >= 0.17 * Math.min(q.W, q.H) : q.n > 1;
+    if (!perto) { seguidos = 0; vazio ||= performance.now(); if (performance.now() - vazio > 3000) bloqueio = null; continue; }
+    vazio = 0;
+    if (bloqueio === 'saiu' || performance.now() < liberaEm) continue;
+    if (++seguidos < 2) continue;
+    seguidos = 0; bloqueio = await atender(); liberaEm = performance.now() + (bloqueio === 'logo' ? 5000 : 0); fechar();
+  }
+}
+
+for (;;) { // nunca para: sem camera, tenta de novo sozinho
+  if (pausado) { ponto.estado('Pausado: janela de pessoas aberta'); await espera(500); continue; }
+  try {
+    ponto.estado('Abrindo a câmera…'); await carregar(); if (pausado) continue;
+    const cam = await abrirCamera(); if (pausado) { cam.getTracks().forEach(t => t.stop()); continue; }
+    fluxo = cam; video.srcObject = cam; await video.play();
+    for (let i = 0; !video.videoWidth; i++) { if (i > 50) throw new Aviso('Câmera sem imagem', ''); await espera(100); }
+    if (!ponto.pessoas().length) { ponto.estado('Falta cadastrar alguém'); desligar(); for (let i = 0; i < 20 && !pausado; i++) await espera(500); continue; }
+    ponto.estado(ponto.config().temCodigo ? 'Vigiando a câmera' : 'Vigiando, mas falta o código'); await vigiar();
+  } catch (e) {
+    console.error(e); fechar(); desligar(); ponto.estado(e instanceof Aviso ? e.titulo + ': tentando de novo' : 'Falhou: tentando de novo');
+    for (let i = 0; i < 10 && !pausado; i++) await espera(500);
+  }
+}
