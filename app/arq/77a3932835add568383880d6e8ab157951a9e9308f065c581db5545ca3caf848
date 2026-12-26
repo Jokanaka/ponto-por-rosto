@@ -1,0 +1,64 @@
+// Fala com o site do ponto que roda no computador da nuvem. E ele quem fala com o Lark: aqui nao existe chave do Lark.
+// O endereco dele muda quando a maquina reinicia. O endereco atual fica num arquivo publico fixo (so o endereco, sem segredo).
+const FIXO = 'https://ponto-rosto-teste.vercel.app/endereco.json';
+const VALIDO = /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/; // nada fora disso recebe o codigo do aparelho
+
+function criarServidor({ guardado, guardar, fixo = FIXO, forcado = '', buscar = fetch }) {
+  let atual = forcado || (VALIDO.test(guardado || '') ? guardado : '');
+  async function pedir(corpo, ms) {
+    const r = await buscar(atual + '/api/batida', { method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json', Origin: atual }, body: JSON.stringify(corpo), signal: AbortSignal.timeout(ms) });
+    const j = await r.json(); if (typeof j?.ok !== 'boolean') throw new Error('resposta estranha'); return j;
+  }
+  async function procurar() { // le o endereco atual no lugar fixo; true se mudou
+    if (forcado) return false;
+    const r = await buscar(fixo, { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10000) });
+    const novo = String((await r.json()).endereco || '');
+    if (!VALIDO.test(novo) || novo === atual) return false;
+    atual = novo; guardar(novo); return true;
+  }
+  // Pergunta inofensiva (nao bate ponto). So ela pode ser repetida em outro endereco.
+  async function conferir(codigo) {
+    for (let i = 0; i < 2; i++) {
+      if (atual) try { return await pedir({ codigo, verificar: true }, 12000); } catch {}
+      if (i || !(await procurar().catch(() => false))) break;
+    }
+    return { ok: false, tipo: 'rede', motivo: 'O servidor do ponto não respondeu.' };
+  }
+  async function bater(codigo) {
+    const c = await conferir(codigo); if (!c.ok) return c;
+    // A batida sai UMA vez: se a resposta se perder, nao repete, para nao gravar duas.
+    try { return await pedir({ codigo, pessoa: 'joaquim' }, 45000); } // "joaquim" = ligacao do teste; o servidor so grava no Roberto
+    catch { return { ok: false, tipo: 'incerto', motivo: 'Confira no Lark antes de tentar de novo.' }; }
+  }
+  // Horarios do dia no Lark (so leitura).
+  async function dia(codigo) {
+    const c = await conferir(codigo); if (!c.ok) return c;
+    try { return await pedir({ codigo, hoje: true }, 25000); } catch { return { ok: false, tipo: 'rede' }; }
+  }
+  return { conferir, bater, dia, endereco: () => atual };
+}
+// ---------- sinal para a planilha: sai uma vez por batida, sem timer e sem nunca atrapalhar o ponto ----------
+const ONDE_PLANILHA = 'https://jokanaka.github.io/ponto-por-rosto/app/planilha.json'; // so o endereco, sem segredo
+const PLANILHA_VALIDA = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/;
+// A planilha nao recebe o codigo do aparelho: so um derivado, que nao serve para bater ponto.
+const chavePlanilha = codigo => require('crypto').createHash('sha256').update('planilha:' + String(codigo).toUpperCase().replace(/[^A-Z0-9]/g, '')).digest('hex');
+function linhaDaBatida(r, quando) { // Dia | Pessoa no Lark | Hora da batida | Como o Lark contou | Local | Aviso
+  const p = Object.fromEntries(new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(quando).map(x => [x.type, x.value]));
+  const hora = r.hora && r.hora !== p.hour + ':' + p.minute ? r.hora + ':00' : p.hour + ':' + p.minute + ':' + p.second;
+  const como = r.ok && r.contou ? (r.contou === 'saida' ? 'Saída' : 'Entrada') + (r.resultado ? ' · ' + r.resultado : '') : r.ok ? 'enviada ao Lark' : r.tipo === 'lark' ? 'recusada' : 'não confirmada';
+  return [p.day + '/' + p.month + '/' + p.year, r.nome || 'Roberto (teste)', hora, como, 'Site de teste (rosto)', r.ok ? 'OK' : 'CONFERIR: ' + (r.motivo || 'o Lark não confirmou')];
+}
+async function sinalizar({ codigo, linha, forcado = '', buscar = fetch, espera = 3000 }) {
+  const id = require('crypto').randomUUID(); // o mesmo nas duas tentativas: a planilha nao repete a linha
+  for (let i = 0; i < 2; i++) {
+    if (i) await new Promise(ok => setTimeout(ok, espera));
+    try {
+      let url = forcado;
+      if (!url) { url = String((await (await buscar(ONDE_PLANILHA + '?' + Date.now(), { redirect: 'error', signal: AbortSignal.timeout(10000) })).json()).endereco || ''); if (!url) return 'sem-endereco'; if (!PLANILHA_VALIDA.test(url)) return 'endereco-estranho'; }
+      const r = await buscar(url, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ chave: chavePlanilha(codigo), id, linha }), signal: AbortSignal.timeout(20000) });
+      if ((await r.json()).ok === true) return 'ok';
+    } catch {}
+  }
+  return 'falhou';
+}
+module.exports = { criarServidor, FIXO, sinalizar, linhaDaBatida, chavePlanilha };
