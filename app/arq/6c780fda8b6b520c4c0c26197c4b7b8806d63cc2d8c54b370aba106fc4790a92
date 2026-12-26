@@ -1,0 +1,293 @@
+// Tela "Pessoas": cadastro, teste e codigo do aparelho. Nada aqui bate ponto.
+import { reconhecer, mesmoRosto, distancia, Piscada, OlhoAberto, atualizar, normal } from '/nucleo.js';
+import { video, Aviso, abrirCamera, carregar, olhar, problema, assinatura, prazo, diag, codigo, espera, quadro } from '/leitura.js';
+
+const $ = id => document.getElementById(id);
+const TELAS = ['tela-inicio', 'tela-nome', 'tela-codigo', 'tela-camera', 'tela-resultado'];
+const TEMPO_PISCAR = 12000;
+let fluxo = null, rodada = 0;
+
+// ---------- pessoas (so neste computador, guardadas cifradas) ----------
+const ler = () => atualizar(ponto.pessoas());
+function gravar(p) { if (!ponto.gravarPessoas(p)) throw new Error("nao gravou"); }
+function listar() {
+  const pessoas = ler(), ul = $('lista');
+  const nova = (tag, classe, texto) => { const e = document.createElement(tag); e.className = classe; e.textContent = texto; return e; };
+  const apagar = (nome, fazer) => { // dois toques
+    const b = nova('button', 'apagar', 'Apagar'); b.setAttribute('aria-label', 'Apagar ' + nome);
+    b.onclick = () => {
+      if (b.classList.contains('certeza')) { fazer(); listar(); return; }
+      b.classList.add('certeza'); b.textContent = 'Apagar mesmo?';
+      setTimeout(() => { b.classList.remove('certeza'); b.textContent = 'Apagar'; }, 4000);
+    };
+    return b;
+  };
+  ul.replaceChildren(...pessoas.map(p => {
+    const li = nova('li', 'pessoa', ''), topo = nova('div', 'linha', ''), rostos = nova('ul', 'rostos', ''), mais = nova('button', 'mais', 'Adicionar outro rosto');
+    topo.append(nova('strong', '', p.nome), apagar(p.nome, () => gravar(ler().filter(x => x.id !== p.id))));
+    rostos.append(...p.rostos.map(r => {
+      const l = nova('li', 'linha', ''); l.append(nova('span', '', r.rotulo));
+      // O ultimo rosto sai junto com a pessoa.
+      if (p.rostos.length > 1) l.append(apagar(`${r.rotulo} de ${p.nome}`, () => gravar(ler().map(x => x.id === p.id ? { ...x, rostos: x.rostos.filter(y => y.id !== r.id) } : x))));
+      return l;
+    }));
+    mais.setAttribute('aria-label', 'Adicionar outro rosto de ' + p.nome); mais.onclick = () => abrirNome(p);
+    li.append(topo, nova('div', 'hoje', ''), rostos, mais); return li;
+  }));
+  ul.hidden = $('t-pessoas').hidden = !pessoas.length;
+  $('b-testar').hidden = $('b-fechar').hidden = !pessoas.length;
+  $('b-codigo').textContent = ponto.config().temCodigo ? 'Senha do ponto: salva ✓' : 'Digitar a senha do ponto (código)';
+  const s = ponto.sobre(); $('b-versao').textContent = `Versão ${s.versao} · procurar atualização`; $('historia').style.whiteSpace = 'pre-line'; $('historia').textContent = s.historia.join('\n') || 'Nada ainda: ela só vigia com esta janela fechada.';
+  $('b-novo').classList.toggle('cheio', !pessoas.length);
+  chave(); pintarDia();
+}
+
+// ---------- horarios de hoje: vem do Lark, nunca do relogio deste computador ----------
+let doDia = null, lendoDia = 0; // null = lendo
+const ROTULO = { entrada: 'entrou', saida: 'saiu', bateu: 'bateu' };
+function textoDia() {
+  if (!ponto.config().temCodigo) return ['Hoje: digite a senha do ponto para ver.'];
+  if (!doDia) return ['Hoje: lendo o Lark…'];
+  if (!doDia.ok) return ['Hoje: não consegui ler o Lark agora.'];
+  return doDia.pessoas.flatMap(p => { // todo rosto cadastrado bate na pessoa do Lark ligada no servidor
+    const m = p.marcas, partes = m.map(([tipo, hora]) => `${ROTULO[tipo]} ${hora}`);
+    if (m.at(-1)?.[0] === 'entrada') partes.push('ainda não saiu');
+    return [`Hoje: ${partes.join(' · ') || 'sem ponto'}`, `No Lark: ${p.nome}`];
+  });
+}
+function pintarDia() {
+  const linhas = textoDia();
+  for (const d of document.querySelectorAll('.hoje')) d.replaceChildren(...linhas.map(t => { const p = document.createElement('p'); p.textContent = t; if (t.startsWith('No Lark')) p.className = 'fraco'; return p; }));
+  $('b-hoje').hidden = !ler().length || !ponto.config().temCodigo;
+}
+async function lerDia() {
+  if (!ponto.config().temCodigo || !ler().length) return pintarDia();
+  const minha = ++lendoDia; doDia = null; pintarDia();
+  const r = await ponto.hoje().catch(() => null); if (minha !== lendoDia) return;
+  doDia = r?.ok && Array.isArray(r.pessoas) ? r : { ok: false }; pintarDia();
+}
+
+// ---------- chave da camera ----------
+function chave(desligada = ponto.config().desligada) {
+  $('chave').classList.toggle('fora', desligada);
+  $('c-texto').textContent = desligada ? 'Câmera desligada: o ponto NÃO está valendo.' : 'Câmera vigiando: ligada';
+  $('b-camera').textContent = desligada ? 'Ligar a câmera' : 'Desligar a câmera'; $('b-camera').classList.toggle('cheio', desligada);
+  $('b-fechar').textContent = desligada ? 'Fechar (câmera desligada)' : 'Fechar e deixar vigiando';
+}
+
+// ---------- telas ----------
+function mostrar(id) { for (const t of TELAS) $(t).hidden = t !== id; scrollTo(0, 0); }
+function inicio() { parar(); listar(); mostrar('tela-inicio'); lerDia(); }
+function resultado(rotulo, titulo, texto, acao, aoTocar, cod = '') {
+  parar(); $('r-codigo').textContent = cod; $('r-acao').disabled = false;
+  $('r-rotulo').textContent = rotulo; $('r-titulo').textContent = titulo; $('r-texto').textContent = texto;
+  $('r-acao').textContent = acao; $('r-acao').onclick = aoTocar;
+  mostrar('tela-resultado'); $('r-titulo').focus();
+}
+function dizer(grande, pequeno = '') {
+  if ($('instrucao').textContent !== grande) $('instrucao').textContent = grande;
+  if ($('detalhe').textContent !== pequeno) $('detalhe').textContent = pequeno;
+}
+const progresso = p => { $('progresso').style.strokeDashoffset = 100 - p * 100; };
+
+// ---------- camera e modelos ----------
+function parar() {
+  rodada++; mexeu();
+  fluxo?.getTracks().forEach(t => t.stop()); fluxo = null; video.srcObject = null;
+  $('tela-camera').classList.remove('pisque');
+}
+
+// Abre a tela da camera, roda a tarefa e trata erros. "vivo" fica falso se a pessoa cancelar.
+async function comCamera(tarefa, repetir) {
+  parar(); const minha = rodada, vivo = () => minha === rodada;
+  mostrar('tela-camera'); progresso(0); dizer('Carregando…', '');
+  diag.erro = ''; const inicioCarga = performance.now();
+  const relogio = setInterval(() => { if (vivo()) dizer('Carregando…', `Preparando o reconhecimento · ${Math.round((performance.now() - inicioCarga) / 1000)} s`); }, 1000);
+  try {
+    const cam = await abrirCamera();
+    if (!vivo()) { cam.getTracks().forEach(t => t.stop()); return; }
+    fluxo = cam; video.srcObject = cam;
+    await prazo(video.play(), 10000, 'câmera').catch(e => { throw new Aviso('A câmera não abriu', 'Feche outros aplicativos que usam a câmera e tente de novo.', e); });
+    try { await carregar(); } catch (e) { console.error(e); throw new Aviso('Não carregou', 'O reconhecimento não abriu. Reinicie o programa.'); }
+    clearInterval(relogio);
+    for (let i = 0; vivo() && !video.videoWidth; i++) { if (i > 50) throw new Aviso('A câmera não mandou imagem', 'Tente de novo. Se repetir, reinicie o programa.'); await espera(100); }
+    if (vivo()) await tarefa(vivo);
+  } catch (e) {
+    clearInterval(relogio);
+    if (!vivo()) return;
+    if (!(e instanceof Aviso)) { console.error(e); diag.erro = String(e.message || e).slice(0, 80); }
+    resultado('Não deu certo', e.titulo || 'Algo falhou', e instanceof Aviso ? e.message : 'Tente de novo. Se repetir, reinicie o programa.', 'Tentar de novo', repetir, codigo());
+  }
+}
+
+// Entrega o proximo quadro bom, sempre dizendo na tela o que falta. Sem avanco por 25 s, para e explica.
+const PARADO = 25000;
+function novoGuia() {
+  let desde = performance.now(), semRosto = desde; const olhos = new OlhoAberto();
+  return {
+    perdeu: false,
+    andou() { desde = performance.now(); },
+    async proximo(vivo, texto, detalhe = '') {
+      await quadro(); if (!vivo()) return null;
+      const q = olhar(), p = problema(q), agora = performance.now(), aberto = !p && olhos.ver(q.olho); this.perdeu = !!p;
+      if (q.n) semRosto = agora;
+      if (agora - desde > PARADO) {
+        if (!q.n) throw new Aviso('Não achei o rosto', 'Chegue mais perto e fique com a luz de frente, não atrás de você.');
+        if (p) throw new Aviso(p, 'O rosto precisa caber inteiro no oval.');
+        if (!aberto) throw new Aviso('Não vi os olhos abertos', 'Ponha a câmera na altura dos olhos. Se usa óculos, tente sem reflexo.');
+        throw new Aviso('Não consegui ler o rosto', 'Fique com a luz de frente, não atrás de você, e tente de novo.');
+      }
+      if (p) { dizer(p, q.n ? '' : agora - semRosto > 2500 ? 'Chegue mais perto, com a luz de frente.' : ''); return null; }
+      if (!aberto) { dizer('Abra bem os olhos', detalhe); return null; }
+      const demora = agora - desde > 5000, dica = diag.luz && diag.luz < 60 ? 'Pouca luz no rosto: vire para a janela' : demora ? 'Lendo o rosto, fique parado…' : '';
+      dizer(texto, [detalhe, dica].filter(Boolean).join(' · '));
+      return q;
+    },
+  };
+}
+
+// ---------- configurar um novo ----------
+function cadastrar(nome, rotulo) {
+  return comCamera(async vivo => {
+    const total = 10, amostras = [];
+    const passos = i => i < 4 ? 'Olhe para a câmera' : i < 7 ? 'Vire um pouco o rosto' : 'Agora para o outro lado';
+    const guia = novoGuia(); let estranhas = 0;
+    while (vivo() && amostras.length < total) {
+      const q = await guia.proximo(vivo, passos(amostras.length), `${amostras.length} de ${total}`);
+      if (!vivo()) return;
+      if (!q) continue;
+      const a = await assinatura(q); if (!vivo()) return;
+      if (!a) continue;
+      if (amostras.length && Math.min(...amostras.map(b => distancia(a, b))) > 0.55) { // uma leitura ruim nao derruba o cadastro
+        if (++estranhas >= 5) throw new Aviso('O rosto mudou', 'Só uma pessoa pode aparecer durante o cadastro.');
+        continue;
+      }
+      estranhas = 0;
+      guia.andou(); amostras.push(a.map(v => +v.toFixed(5))); progresso(amostras.length / total);
+      await espera(amostras.length === 4 || amostras.length === 7 ? 1300 : 350);
+    }
+    if (!vivo()) return;
+    const pessoas = ler(), dona = pessoas.find(p => normal(p.nome) === normal(nome)), rosto = { id: Date.now(), rotulo, amostras };
+    if (dona) dona.rostos.push(rosto); else pessoas.push({ id: Date.now(), nome, rostos: [rosto] });
+    try { gravar(pessoas); }
+    catch { throw new Aviso('Não salvou', `O ${ponto.sistema} não deixou guardar. Tente de novo.`); }
+    const novo = dona ? `Novo rosto: ${rotulo}. ` : '';
+    if (!ponto.config().temCodigo) return resultado('Cadastro pronto', nome, novo + 'Falta o código do aparelho (a senha do ponto). Sem ele, o ponto não vai para o Lark.', 'Digitar a senha', abrirCodigo);
+    prontoFechar('Cadastro pronto', nome, novo);
+  }, () => cadastrar(nome, rotulo));
+}
+
+// ---------- testar ----------
+async function juntar(n, vivo, texto) {
+  const v = [], guia = novoGuia();
+  while (vivo() && v.length < n) {
+    const q = await guia.proximo(vivo, texto); if (!vivo()) return v;
+    if (!q) { if (guia.perdeu) v.length = 0; continue; }
+    const a = await assinatura(q); if (a) { v.push(a); guia.andou(); }
+  }
+  return v;
+}
+function testar() {
+  return comCamera(async vivo => {
+    const antes = await juntar(3, vivo, 'Olhe para a câmera'); if (!vivo()) return;
+    progresso(0.35);
+    // So acompanha os olhos aqui (rapido); nenhum nome aparece antes da piscada.
+    const piscada = new Piscada(), fim = performance.now() + TEMPO_PISCAR; let piscou = false;
+    $('tela-camera').classList.add('pisque');
+    while (vivo() && !piscou) {
+      const falta = fim - performance.now();
+      if (falta <= 0) return resultado('Não reconhecido', 'Não vi piscar', 'Sem piscar não vale: assim uma foto não passa.', 'Testar de novo', testar);
+      await quadro(); if (!vivo()) return;
+      const q = olhar(), p = problema(q);
+      if (p) { piscada.zerar(); dizer(p, `${Math.ceil(falta / 1000)} s`); continue; }
+      dizer('Pisque os olhos', `Feche e abra, com a cabeça parada · ${Math.ceil(falta / 1000)} s`);
+      piscou = piscada.ver(q);
+    }
+    if (!vivo()) return;
+    $('tela-camera').classList.remove('pisque'); progresso(0.75);
+    const depois = await juntar(2, vivo, 'Conferindo…'); if (!vivo()) return;
+    progresso(1);
+    if (!mesmoRosto(antes, depois)) return resultado('Não reconhecido', 'O rosto mudou', 'Quem piscou não é quem estava antes. Tente de novo.', 'Testar de novo', testar);
+    const r = reconhecer([...antes, ...depois], ler());
+    if (r.ok) {
+      return resultado('Reconhecido', r.nome, `${r.confianca}% de certeza · ${r.rotulo}. Foi só um teste: não bateu o ponto.`, 'Testar de novo', testar);
+    }
+    if (r.motivo === 'duvida') return resultado('Não reconhecido', 'Fiquei em dúvida', `Pode ser ${r.perto.nome} ou ${r.outro.nome}. Cadastre de novo com mais luz.`, 'Testar de novo', testar);
+    resultado('Não reconhecido', 'Não sei quem é', 'Este rosto não bate com ninguém cadastrado aqui.', 'Testar de novo', testar);
+  }, testar);
+}
+
+// ---------- fecha sozinha: com esta janela aberta a camera nao vigia ----------
+let mexido = performance.now(), contagem = 0;
+function mexeu() { mexido = performance.now(); if (contagem) { clearInterval(contagem); contagem = 0; $('r-texto').textContent = 'Feche esta janela para a câmera vigiar.'; } }
+for (const t of ['pointerdown', 'keydown', 'wheel']) addEventListener(t, mexeu, true);
+function prontoFechar(rotulo, titulo, antes = '') {
+  resultado(rotulo, titulo, '', 'Fechar agora', () => close());
+  if (ponto.config().desligada) { $('r-texto').textContent = `${antes}A câmera está desligada: ligue na tela inicial para o ponto valer.`; return; }
+  let falta = 8; const dizer = () => { $('r-texto').textContent = `${antes}Esta janela fecha em ${falta} s. Depois, quando a câmera vir o rosto, o app abre sozinho e bate o ponto.`; };
+  dizer(); contagem = setInterval(() => { if (--falta <= 0) close(); else dizer(); }, 1000);
+}
+setInterval(() => { // esquecida aberta
+  if (!$('tela-camera').hidden || !ler().length) { mexido = performance.now(); return; }
+  const digitando = !$('tela-nome').hidden || !$('tela-codigo').hidden;
+  if (performance.now() - mexido > (digitando ? 180000 : 60000)) close();
+}, 2000);
+
+function abrirCodigo() { $('codigo').value = ''; $('erro-codigo').textContent = ''; mostrar('tela-codigo'); $('codigo').focus(); }
+
+// ---------- nome e rosto ----------
+let dona = null; // pessoa que vai ganhar mais um rosto
+function escolherDona(p) {
+  dona = p; $('campo-nome').hidden = !!p; $('nome').required = !p;
+  $('n-titulo').textContent = p ? 'Outro rosto' : 'Quem é?'; $('n-de').textContent = p ? 'de ' + p.nome : ''; $('n-de').hidden = !p;
+  $('pergunta').hidden = true;
+}
+function abrirNome(p = null) {
+  $('nome').value = $('rotulo').value = ''; $('erro-nome').textContent = ''; escolherDona(p);
+  mostrar('tela-nome'); $(p ? 'rotulo' : 'nome').focus(); adiantar();
+}
+
+// ---------- botoes ----------
+$('b-testar').onclick = testar;
+$('b-novo').onclick = () => abrirNome();
+$('b-fechar').onclick = () => close();
+$('b-hoje').onclick = lerDia;
+$('b-telinha').onclick = () => ponto.ajustar(true);
+$('b-camera').onclick = () => { ponto.vigiar(!!ponto.config().desligada); chave(); };
+ponto.aoDesligar(chave);
+addEventListener('focus', () => { if (!$('tela-inicio').hidden) lerDia(); });
+$('b-sair').onclick = () => ponto.sair();
+$('b-versao').onclick = async () => { $('b-versao').textContent = 'Procurando…'; $('b-versao').textContent = `Versão ${ponto.sobre().versao} · ${await ponto.atualizar() || 'já estou procurando'}`; };
+$('tela-nome').onsubmit = e => {
+  e.preventDefault();
+  const nome = dona ? dona.nome : $('nome').value.trim().replace(/\s+/g, ' ');
+  if (!nome) { $('erro-nome').textContent = 'Digite o nome.'; return; }
+  const existe = ler().find(p => normal(p.nome) === normal(nome)), rotulo = $('rotulo').value.trim().replace(/\s+/g, ' ');
+  if (existe && !dona) { $('erro-nome').textContent = ''; $('g-texto').textContent = `${existe.nome} já existe. Adicionar como outro rosto de ${existe.nome}?`; $('pergunta').hidden = false; $('b-sim').onclick = () => { escolherDona(existe); $('rotulo').focus(); }; $('b-sim').focus(); return; }
+  if (existe && existe.rostos.some(r => normal(r.rotulo) === normal(rotulo))) { $('erro-nome').textContent = 'Esse rosto já existe. Use outra descrição.'; return; }
+  let n = (existe?.rostos.length || 0) + 1; while (existe?.rostos.some(r => r.rotulo === 'rosto ' + n)) n++;
+  document.activeElement?.blur(); cadastrar(existe ? existe.nome : nome, rotulo || 'rosto ' + n);
+};
+$('nome').oninput = () => { $('pergunta').hidden = true; };
+$('b-codigo').onclick = abrirCodigo;
+$('tela-codigo').onsubmit = async e => {
+  e.preventDefault();
+  const codigo = $('codigo').value.trim(), b = $('b-salvar'); if (!codigo) { $('erro-codigo').textContent = 'Digite o código.'; return; }
+  b.disabled = true; $('erro-codigo').textContent = 'Conferindo…';
+  const r = await ponto.salvarCodigo(codigo); b.disabled = false;
+  if (!r.ok) { $('erro-codigo').textContent = r.motivo; return; }
+  if (ler().length) prontoFechar('Tudo pronto', 'Código salvo'); else inicio();
+};
+document.querySelectorAll('[data-voltar]').forEach(b => { b.onclick = inicio; });
+// Baixa o reconhecimento enquanto a pessoa ainda esta lendo.
+function adiantar() { carregar().catch(() => {}); }
+
+// ---------- qual camera usar ----------
+async function cameras() {
+  const c = $('camera'), escolhida = ponto.config().camera, todas = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+  c.replaceChildren(...(todas.length ? todas : [{ deviceId: '', label: 'Nenhuma câmera ligada' }]).map((d, i) => new Option(d.label || 'Câmera ' + (i + 1), d.deviceId, false, d.deviceId === escolhida)));
+}
+$('camera').onchange = e => ponto.camera(e.target.value);
+navigator.mediaDevices.addEventListener('devicechange', cameras); cameras();
+listar(); lerDia(); setTimeout(adiantar, 300);
+if (ponto.config().pedirCodigo) abrirCodigo(); // falta a senha do ponto: a janela ja abre pedindo

@@ -1,0 +1,12 @@
+const { contextBridge, ipcRenderer: ipc } = require('electron');
+contextBridge.exposeInMainWorld('ponto', {
+  sistema: process.platform === 'darwin' ? 'Mac' : 'Windows',
+  pessoas: () => ipc.sendSync('pessoas'), gravarPessoas: p => ipc.sendSync('gravar-pessoas', p),
+  config: () => ipc.sendSync('config'), camera: id => ipc.sendSync('camera', id),
+  salvarCodigo: c => ipc.invoke('salvar-codigo', c), bater: nome => ipc.invoke('bater', nome),
+  hoje: () => ipc.invoke('hoje'), vigiar: sim => ipc.sendSync('vigiar', sim), aoDesligar: f => ipc.on('desligada', (_, sim) => f(sim)),
+  janela: aberta => ipc.send('janela', aberta), estado: t => ipc.send('estado', t),
+  arrasto: (fase, modo, x, y) => ipc.send('arrasto', fase, modo, x, y), ajustar: sim => ipc.send('ajustar', sim), lugarPadrao: () => ipc.send('lugar-padrao'), aoAjustar: f => ipc.on('ajuste', (_, sim) => f(sim)),
+  sobre: () => ipc.sendSync('sobre'), atualizar: () => ipc.invoke('atualizar'), sair: () => ipc.send('sair'),
+  aoPausar: f => ipc.on('pausar', (_, sim) => f(sim)),
+});

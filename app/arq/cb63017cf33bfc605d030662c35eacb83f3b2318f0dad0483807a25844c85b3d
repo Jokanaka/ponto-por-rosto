@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ponto por rosto</title>
+<link rel="icon" href="/icone.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/estilo.css">
+</head>
+<body>
+<main>
+  <section id="tela-inicio" class="tela">
+    <h1>Ponto<br>por rosto</h1>
+    <div id="chave" class="chave">
+      <p id="c-texto" role="status"></p>
+      <button id="b-camera" class="botao"></button>
+    </div>
+    <div class="acoes">
+      <button id="b-testar" class="botao cheio">Testar sem bater o ponto</button>
+      <button id="b-novo" class="botao">Configurar um novo</button>
+      <button id="b-fechar" class="botao">Fechar e deixar vigiando</button>
+    </div>
+    <h2 id="t-pessoas">Cadastrados</h2>
+    <ul id="lista" aria-labelledby="t-pessoas"></ul>
+    <button id="b-hoje" class="mais">Atualizar horários de hoje</button>
+    <button id="b-codigo" class="mais">Digitar a senha do ponto (código)</button>
+    <div class="campo"><label for="camera">Câmera</label><select id="camera"></select></div>
+    <p class="fraco">Os rostos ficam só neste computador. Nenhuma foto é enviada. Com esta janela fechada, o app fica escondido e abre sozinho quando vê um rosto. Parada, ela se fecha sozinha.</p>
+    <h2>O que a câmera fez</h2>
+    <p id="historia" class="fraco"></p>
+    <button id="b-telinha" class="mais">Mover a telinha ou mudar o tamanho</button>
+    <button id="b-versao" class="mais"></button>
+    <button id="b-sair" class="mais">Fechar o programa de vez</button>
+  </section>
+
+  <form id="tela-nome" class="tela" hidden autocomplete="off">
+    <h1 id="n-titulo">Quem é?</h1>
+    <p id="n-de" class="texto" hidden></p>
+    <div id="campo-nome" class="campo">
+      <label for="nome">Nome da pessoa</label>
+      <input id="nome" maxlength="40" autocapitalize="words" enterkeyhint="go" required>
+    </div>
+    <div id="pergunta" class="pergunta" role="alert" hidden>
+      <p id="g-texto"></p>
+      <button type="button" id="b-sim" class="botao cheio">Sim, outro rosto</button>
+      <p class="fraco">Se for outra pessoa, mude o nome acima.</p>
+    </div>
+    <div class="campo">
+      <label for="rotulo">Como está o rosto? <span class="fraco">(opcional)</span></label>
+      <input id="rotulo" maxlength="24" placeholder="com óculos" autocapitalize="none" enterkeyhint="go">
+    </div>
+    <p id="erro-nome" class="erro" role="alert"></p>
+    <div class="acoes fim">
+      <button class="botao cheio">Abrir a câmera</button>
+      <button type="button" class="botao" data-voltar>Voltar</button>
+    </div>
+  </form>
+
+  <form id="tela-codigo" class="tela" hidden autocomplete="off">
+    <h1>Senha do ponto</h1>
+    <div class="campo">
+      <label for="codigo">Senha (o código deste aparelho)</label>
+      <input id="codigo" maxlength="20" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="done" required>
+    </div>
+    <p id="erro-codigo" class="erro" role="alert"></p>
+    <p class="fraco">É o mesmo código do site. Digite uma vez só. Sem ele, o ponto não vai para o Lark.</p>
+    <div class="acoes fim">
+      <button id="b-salvar" class="botao cheio">Salvar</button>
+      <button type="button" class="botao" data-voltar>Voltar</button>
+    </div>
+  </form>
+
+  <section id="tela-camera" class="tela" hidden>
+    <div class="moldura">
+      <video id="video" playsinline muted autoplay aria-label="Imagem da câmera"></video>
+      <svg viewBox="0 0 300 400" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        <path class="escuro" fill-rule="evenodd" d="M-400-400H700V800H-400ZM150 50a108 145 0 1 0 0 290a108 145 0 1 0 0-290Z"/>
+        <ellipse class="trilho" cx="150" cy="195" rx="108" ry="145"/>
+        <path id="progresso" class="progresso" pathLength="100" d="M150 50a108 145 0 0 1 0 290a108 145 0 0 1 0-290"/>
+      </svg>
+    </div>
+    <p id="instrucao" class="instrucao" role="status"></p>
+    <p id="detalhe" class="fraco"></p>
+    <button class="botao" data-voltar>Cancelar</button>
+  </section>
+
+  <section id="tela-resultado" class="tela" hidden>
+    <p id="r-rotulo" class="rotulo"></p>
+    <h1 id="r-titulo" tabindex="-1"></h1>
+    <p id="r-texto" class="texto"></p>
+    <p id="r-codigo" class="fraco"></p>
+    <div class="acoes fim">
+      <button id="r-acao" class="botao cheio"></button>
+      <button class="botao" data-voltar>Voltar ao início</button>
+    </div>
+  </section>
+</main>
+<script src="/vendor/face/face-api.min.js" defer></script>
+<script type="module" src="/pessoas.js"></script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><title>Ponto por Rosto</title><link rel="stylesheet" href="/vigia.css"></head>
+<body>
+<div class="imagem"><video id="video" playsinline muted autoplay></video><canvas id="quadrado" width="640" height="480"></canvas><i id="barra"></i></div>
+<p id="fase" role="status">Escaneando…</p>
+<p id="nome"></p>
+<p id="texto"></p>
+<div id="ajuste" hidden><h1>Mover a telinha</h1><p>Arraste para mudar de lugar.<br>Puxe um canto para mudar o tamanho.</p><button id="pronto">Pronto</button><button id="padrao">Lugar padrão</button></div>
+<i class="canto" data-canto="no"></i><i class="canto" data-canto="nl"></i><i class="canto" data-canto="so"></i><i class="canto" data-canto="sl"></i>
+<script src="/vendor/face/face-api.min.js" defer></script>
+<script type="module" src="/vigia.js"></script>
+</body>
+</html>
